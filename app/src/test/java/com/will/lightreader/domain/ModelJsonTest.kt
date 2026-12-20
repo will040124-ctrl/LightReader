@@ -18,7 +18,7 @@ class ModelJsonTest {
                 Block.Paragraph("第一段。"),
                 Block.Image(ref = "https://img.linovelib.com/a.jpg", caption = "彩页", fullWidth = true),
                 Block.Divider,
-                Block.Paragraph("第二段。"),
+                Block.Paragraph("第二段①。", notes = listOf(NoteSpan(3, 4, "离线注释"))),
             ),
         )
         val decoded = json.decodeFromString<ChapterContent>(json.encodeToString(content))
@@ -37,7 +37,7 @@ class ModelJsonTest {
         """.trimIndent()
         val decoded = json.decodeFromString<ChapterContent>(golden)
         assertEquals(4, decoded.blocks.size)
-        assertTrue(decoded.blocks[0] is Block.Paragraph)
+        assertTrue((decoded.blocks[0] as Block.Paragraph).notes.isEmpty())
         assertEquals("まじょ", (decoded.blocks[3] as Block.Paragraph).ruby.single().ruby)
 
         // 编码方向同样钉死：判别值必须是稳定短名，而不是全限定类名

@@ -19,8 +19,8 @@ android {
         applicationId = "com.will.lightreader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 106
-        versionName = "1.0.0"
+        versionCode = 107
+        versionName = "1.1.0"
         manifestPlaceholders["appLabel"]="@string/app_name"
     }
     signingConfigs {

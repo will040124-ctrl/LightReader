@@ -17,6 +17,7 @@ data class LocalMeta(
     val intro: String = "",
     val language: String = "",
     val format: String = "",
+    val epubNotesParsed: Boolean = false,
 )
 
 /** [meta.json] 与正文缓存分层：清缓存不丢简介，删书整目录一起删。 */

@@ -15,13 +15,13 @@ internal object HtmlBlocks {
         "h1", "h2", "h3", "h4", "h5", "h6", "pre", "td", "th", "figure", "figcaption",
     )
 
-    fun toBlocks(root: Element, resolveImage: (String) -> File?): List<Block> {
+    fun toBlocks(root: Element, resolveImage: (String) -> File?, notes: EpubNotes? = null): List<Block> {
         val out = mutableListOf<Block>()
-        walk(root, resolveImage, out)
+        walk(root, resolveImage, out, notes)
         return out
     }
 
-    private fun walk(el: Element, resolveImage: (String) -> File?, out: MutableList<Block>) {
+    private fun walk(el: Element, resolveImage: (String) -> File?, out: MutableList<Block>, notes: EpubNotes?) {
         when (el.tagName()) {
             "script", "style", "head", "title", "meta", "link" -> return
             "img" -> imageBlock(el, resolveImage, out)
@@ -32,12 +32,12 @@ internal object HtmlBlocks {
         val kids = el.children()
         val nestedBlock = kids.any { it.tagName() in BLOCK_TAGS }
         if (!nestedBlock) {
-            val text = plainText(el)
-            if (text.isNotBlank()) out += Block.Paragraph(text)
+            val paragraph = notes?.paragraph(el) ?: Block.Paragraph(plainText(el))
+            if (paragraph.text.isNotBlank()) out += paragraph
             kids.filter { it.tagName() == "img" }.forEach { imageBlock(it, resolveImage, out) }
             return
         }
-        kids.forEach { walk(it, resolveImage, out) }
+        kids.forEach { walk(it, resolveImage, out, notes) }
     }
 
     private fun imageBlock(el: Element, resolveImage: (String) -> File?, out: MutableList<Block>) {
@@ -54,7 +54,7 @@ internal object HtmlBlocks {
     /** 段内全部标题（HTML/Markdown 切章用）。 */
     fun headings(root: Element): List<Element> = root.select("h1, h2, h3")
 
-    private fun plainText(el: Element): String {
+    fun plainText(el: Element): String {
         val copy = el.clone()
         copy.select("br").forEach { it.replaceWith(TextNode(" ")) }
         copy.select("rt, rp").remove()          // 注音假名不进正文

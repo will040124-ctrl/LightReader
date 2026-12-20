@@ -12,6 +12,43 @@ import java.util.zip.ZipOutputStream
 
 /** 用内存构造的最小 EPUB 钉死解析行为：元数据 / 目录分卷 / 正文块 / 插图 / 封面。 */
 class EpubParserTest {
+    @Test fun sameFileNotesRetainExactRangesAcrossTocSplits() {
+        val book = singleFileBook(
+            """<section><h2 id="a">甲</h2><p>　🌙   <ruby>月<rt>yuè</rt></ruby><a id="r" epub:type="noteref" href="#n">①</a>和<a role="doc-noteref" href="#m">①</a>。</p>
+                <h2 id="b">乙</h2><aside id="n" epub:type="footnote"><p>月亮<a href="#r">返回</a></p></aside>
+                <p role="doc-endnote" id="m">另一条</p></section>""",
+            """<nav><ol><li><a href="all.xhtml#a">甲</a></li><li><a href="all.xhtml#b">乙</a></li></ol></nav>""",
+        )
+        val p = book.chapters.first().blocks.first() as Block.Paragraph
+        assertEquals("🌙 月①和①。", p.text)
+        assertEquals(listOf("月亮", "另一条"), p.notes.map { it.body })
+        assertEquals(listOf(4, 6), p.notes.map { it.start })
+        assertTrue(p.notes.all { p.text.substring(it.start, it.end) == "①" })
+    }
+
+    @Test fun externalNotesAndImageMarkersWorkOutsideSpine() {
+        val dir = tempDir()
+        val epub = buildEpub(dir, mapOf(
+            "META-INF/container.xml" to """<container><rootfiles><rootfile full-path="O/content.opf"/></rootfiles></container>""",
+            "O/content.opf" to opf(listOf("ch"), """<item id="notes" href="Notes/n+1.xhtml" media-type="application/xhtml+xml"/>"""),
+            "O/Text/ch.xhtml" to """<p>正文<a epub:type="noteref" href="../Notes/n+1.xhtml#%E6%B3%A8"><img src="note.png"/></a>。
+                <sup><a href="../Notes/n+1.xhtml#fn1">[1]</a></sup></p>""",
+            "O/Notes/n+1.xhtml" to """<aside id="注"><p>跨文件</p><p>第二段</p></aside><p><a name="fn1"></a>传统脚注</p>""",
+        ))
+        val p = EpubParser(epub, dir).parse("测试").chapters.single().blocks.first() as Block.Paragraph
+        assertEquals(listOf("跨文件 第二段", "传统脚注"), p.notes.map { it.body })
+        assertEquals(listOf("〔注〕", "[1]"), p.notes.map { p.text.substring(it.start, it.end) })
+    }
+
+    @Test fun ordinaryLinksBrokenTargetsAndRemoteReferencesStayPlain() {
+        val book = singleFileBook(
+            """<p>正文<a href="#next">下一节</a><a epub:type="noteref" href="#gone">①</a><a role="doc-noteref" href="https://example.org/#next">②</a></p>
+               <h2 id="next">标题</h2>""", "")
+        val p = book.chapters.single().blocks.first() as Block.Paragraph
+        assertEquals("正文下一节①②", p.text)
+        assertTrue(p.notes.isEmpty())
+    }
+
 
     private fun singleFileBook(body: String, nav: String, ncx: String? = null): ImportedBook {
         val dir = tempDir()

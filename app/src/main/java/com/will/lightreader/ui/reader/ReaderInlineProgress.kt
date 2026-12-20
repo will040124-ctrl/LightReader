@@ -135,11 +135,16 @@ private fun ReaderProgressTrack(position:Float,last:Float,total:Int,enabled:Bool
 @Composable
 internal fun ReaderPreferenceSlider(label:String,value:Float,range:ClosedFloatingPointRange<Float>,
     steps:Int,ink:Color,accent:Color,showLabel:Boolean=true,
-    format:(Float)->String,onCommit:(Float)->Unit) {
+    format:(Float)->String, onPreview: (Float) -> Unit = {}, onCommit:(Float)->Unit) {
     var preview by remember(label,range) { mutableFloatStateOf(value.coerceIn(range)) }
     val interaction=remember { MutableInteractionSource() }
     val dragging by interaction.collectIsDraggedAsState()
-    LaunchedEffect(value,dragging) { if(!dragging)preview=value.coerceIn(range) }
+    LaunchedEffect(value,dragging) {
+        if (!dragging && preview != value) {
+            preview = value.coerceIn(range)
+            onPreview(preview)
+        }
+    }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             if(showLabel)Text(label,style=MaterialTheme.typography.bodyLarge,color=ink)
@@ -148,7 +153,10 @@ internal fun ReaderPreferenceSlider(label:String,value:Float,range:ClosedFloatin
         }
         ReaderProgressTrack(preview-range.start,range.endInclusive-range.start,steps+2,true,ink,accent,
             interaction,Modifier.fillMaxWidth().height(48.dp),
-            onChange={preview=(it+range.start).coerceIn(range)},onFinish={onCommit(preview)},
+            onChange = {
+                preview = (it + range.start).coerceIn(range)
+                onPreview(preview)
+            }, onFinish = { onCommit(preview) },
             steps=steps,label=label,valueDescription=format(preview))
     }
 }

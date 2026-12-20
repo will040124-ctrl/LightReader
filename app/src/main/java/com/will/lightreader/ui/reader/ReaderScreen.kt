@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
@@ -119,6 +120,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.TextMeasurer
@@ -618,6 +626,7 @@ fun ReaderScreen(
                     paper = paper,
                     onFont = { vm.setFontSize(it - vm.state.value.fontSize) },
                     onLineHeight = { vm.setLineHeight(it) },
+                    onMargins = vm::setMargins,
                     onPaper = { vm.setPaper(it) },
                     onClose = closeMore,
                     onOpenSettings = onOpenSettings?.let { open -> { showMore = false; open() } },
@@ -668,13 +677,43 @@ fun ReaderScreen(
     }
 }
 
-/** 快速设置：字号与行距松手应用，纸色即时切换；完整偏好留在主设置。 */
+/** Dragging updates only the sample. Reflow the chapter once when the slider settles. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MoreSheet(
     state: ReaderState, paper: Paper, onFont: (Int) -> Unit, onLineHeight: (Float) -> Unit,
+    onMargins: (ReaderMargins) -> Unit,
     onPaper: (String) -> Unit, onClose: () -> Unit, onOpenSettings: (() -> Unit)?,
 ) {
+    var size by remember(state.fontSize) { mutableIntStateOf(state.fontSize) }
+    var spacing by remember(state.lineHeight) { mutableStateOf(state.lineHeight) }
+    var margins by remember(state.margins) { mutableStateOf(state.margins) }
+    var fullPage by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    if (fullPage) {
+        // The reader underneath already has the real page, including its current character anchor.
+        // Keep showMore active, so the panel retains focus and volume keys cannot turn pages.
+        BackHandler { fullPage = false }
+        Box(Modifier.fillMaxSize().clickable(
+            interactionSource = remember { MutableInteractionSource() }, indication = null,
+            onClickLabel = "返回阅读设置", onClick = { fullPage = false },
+        ).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 12.dp),
+            contentAlignment = Alignment.BottomCenter) {
+            Text("返回设置", color = paper.bg, style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(paper.text)
+                    .padding(horizontal = 22.dp, vertical = 12.dp))
+        }
+        return
+    }
+
+    val density = LocalDensity.current
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    val metrics = readerPageMetrics(
+        window.width / density.density, (window.height - WindowInsets.statusBarsIgnoringVisibility.getTop(density)) / density.density,
+        size, density.fontScale, state.twoPage,
+        WindowInsets.navigationBarsIgnoringVisibility.getBottom(density) / density.density,
+        LocalCompactReaderFooter.current, margins,
+    )
     val sheetBg = lerp(paper.bg, paper.text, .06f)
     val buttonBg = lerp(paper.bg, paper.text, .08f)
     ModalBottomSheet(onDismissRequest = onClose,
@@ -683,26 +722,113 @@ private fun MoreSheet(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
         ReaderSystemBars(state.immersive, state.hideStatusBar)
         SystemBarsAppearance(paper.bg.luminance() < .45f)
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
-            .padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("阅读设置", Modifier.watercolorWash(paper.accent),
-                style = MaterialTheme.typography.titleLarge, color = paper.text)
-            ReaderPreferenceSlider("字号",state.fontSize.toFloat(),13f..32f,18,paper.text,paper.accent,
-                format={ "${kotlin.math.round(it).toInt()}" },onCommit={onFont(kotlin.math.round(it).toInt())})
-            ReaderPreferenceSlider("行距",state.lineHeight,1.4f..2.4f,19,paper.text,paper.accent,
-                format={String.format(java.util.Locale.ROOT,"%.2f 倍",it)},
-                onCommit={onLineHeight(kotlin.math.round(it*20f)/20f)})
-            Text("纸色", style = MaterialTheme.typography.bodyLarge, color = paper.text)
-            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("follow" to "跟随外观", "light" to "纯白", "sepia" to "米黄", "dark" to "夜读").forEach { (id, label) ->
-                    SheetBtn(label, paper, buttonBg, active = state.paper == id) { onPaper(id) }
+        BoxWithConstraints(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)) {
+            val sideBySide = maxHeight < 460.dp && maxWidth >= 520.dp
+            val sampleHeight = when {
+                sideBySide -> (maxHeight - 68.dp).coerceIn(96.dp, 280.dp)
+                maxHeight < 400.dp -> (maxHeight * .30f).coerceAtMost(120.dp)
+                else -> (maxHeight * .26f).coerceIn(132.dp, 196.dp)
+            }
+            val sample: @Composable () -> Unit = {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        Text("阅读设置", Modifier.watercolorWash(paper.accent),
+                            style = MaterialTheme.typography.titleLarge, color = paper.text)
+                    }
+                    androidx.compose.material3.TextButton(onClick = { fullPage = true }) {
+                        Text("整页预览", color = paper.accent)
+                    }
+                }
+                ReadingPreview(paper, size, spacing, state.serif, metrics, margins,
+                    Modifier.fillMaxWidth().height(sampleHeight))
+            }
+            val controls: @Composable () -> Unit = {
+                Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal = 24.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ReaderPreferenceSlider("字号", state.fontSize.toFloat(), 13f..32f, 18, paper.text, paper.accent,
+                        format = { kotlin.math.round(it).toInt().toString() },
+                        onPreview = { size = kotlin.math.round(it).toInt() }, onCommit = { onFont(kotlin.math.round(it).toInt()) })
+                    ReaderPreferenceSlider("行距", state.lineHeight, 1.4f..2.4f, 19, paper.text, paper.accent,
+                        format = { String.format(java.util.Locale.ROOT, "%.2f 倍", it) },
+                        onPreview = { spacing = it }, onCommit = { onLineHeight(kotlin.math.round(it * 20f) / 20f) })
+                    Text("纸色", style = MaterialTheme.typography.bodyLarge, color = paper.text)
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("follow" to "跟随外观", "light" to "纯白", "sepia" to "米黄", "dark" to "夜读").forEach { (id, label) ->
+                            SheetBtn(label, paper, buttonBg, active = state.paper == id) { onPaper(id) }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("正文边距", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = paper.text)
+                        androidx.compose.material3.TextButton(onClick = { onMargins(ReaderMargins()) }) {
+                            Text("恢复默认", color = paper.accent)
+                        }
+                    }
+                    MarginSlider("左右", state.margins.side, paper,
+                        onPreview = { margins = margins.copy(side = it) }) { onMargins(state.margins.copy(side = it)) }
+                    MarginSlider("上方", state.margins.top, paper,
+                        onPreview = { margins = margins.copy(top = it) }) { onMargins(state.margins.copy(top = it)) }
+                    MarginSlider("下方（进度条上方）", state.margins.bottom, paper, auto = false,
+                        onPreview = { margins = margins.copy(bottom = it) }) { onMargins(state.margins.copy(bottom = it)) }
+                    if (onOpenSettings != null) androidx.compose.material3.TextButton(onClick = onOpenSettings) {
+                        Text("更多偏好", color = paper.accent)
+                    }
                 }
             }
-            if (onOpenSettings != null) androidx.compose.material3.TextButton(onClick = onOpenSettings) {
-                Text("更多偏好", color = paper.accent)
+            if (sideBySide) {
+                Row {
+                    Column(Modifier.weight(1f)) { sample() }
+                    Column(Modifier.weight(1f)) { controls() }
+                }
+            } else {
+                Column {
+                    sample()
+                    Box(Modifier.weight(1f, fill = false)) { controls() }
+                }
             }
-            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun MarginSlider(label: String, value: Int, paper: Paper, auto: Boolean = true,
+    onPreview: (Int) -> Unit, commit: (Int) -> Unit) {
+    ReaderPreferenceSlider(label, value.toFloat(), 0f..64f, 15, paper.text, paper.accent,
+        format = { if (auto && it == 0f) "自动" else kotlin.math.round(it).toInt().toString() + " dp" },
+        onPreview = { onPreview(kotlin.math.round(it).toInt()) },
+        onCommit = { commit(kotlin.math.round(it).toInt()) })
+}
+
+@Composable
+private fun ReadingPreview(
+    paper: Paper, size: Int, spacing: Float, serif: Boolean, metrics: ReaderPageMetrics,
+    margins: ReaderMargins, modifier: Modifier,
+) {
+    var note by remember { mutableStateOf<String?>(null) }
+    val example = remember(paper.accent) {
+        val paragraph = Block.Paragraph(
+            "白露①过后，河岸有了凉意。清晨，我在渡口等第一班船。风吹过芦苇，水面泛起细小的波纹。",
+            notes = listOf(com.will.lightreader.domain.NoteSpan(2, 3,
+                "白露是二十四节气之一。入夜后气温下降，清晨常能在草叶上看到露珠。")),
+        )
+        val end = PARAGRAPH_INDENT.length + paragraph.text.length
+        fragmentText(paragraph, FlowFragment(0, 0, 0, end, true, 0, 0), paper.accent) { note = it }
+    }
+    note?.let { NoteDialog(it, paper, size) { note = null } }
+    val style = readerParagraphStyle(size, spacing, if (serif) FontFamily.Serif else FontFamily.SansSerif)
+    BoxWithConstraints(modifier.padding(horizontal = 12.dp).clip(RoundedCornerShape(18.dp)).background(paper.bg)) {
+        // Keep the first line visible even with large text on a short landscape display.
+        val side = minOf(metrics.sidePaddingDp.dp, maxWidth * .2f)
+        val line = with(LocalDensity.current) { style.lineHeight.toDp() }
+        val scale = previewMarginScale(maxHeight.value, line.value, metrics.topPaddingDp, margins.bottom.toFloat())
+        val top = (metrics.topPaddingDp * scale).dp
+        val bottom = (margins.bottom * scale).dp
+        Column(Modifier.fillMaxSize().padding(horizontal = side).padding(top = top, bottom = 10.dp)) {
+            Text(example, style = style, color = paper.text, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().weight(1f))
+            // Mark the end of the text area even when the last line does not fill it.
+            Box(Modifier.fillMaxWidth().height(1.dp).background(paper.accent.copy(alpha = .22f)))
+            Spacer(Modifier.height(bottom))
         }
     }
 }
@@ -1122,6 +1248,63 @@ private fun ReaderError(state: ReaderState, paper: Paper, onRetry: () -> Unit, o
 }
 
 @Composable
+private fun readerParagraphStyle(size: Int, spacing: Float, readingFamily: FontFamily) =
+    MaterialTheme.typography.bodyLarge.copy(
+        fontFamily = readingFamily,
+        fontSize = size.sp,
+        lineHeight = (size * spacing).sp,
+        letterSpacing = 0.012.em,
+        textAlign = TextAlign.Justify,
+        lineBreak = LineBreak.Paragraph,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
+    )
+
+internal const val PARAGRAPH_INDENT = "　　"
+
+internal fun fragmentText(
+    paragraph: Block.Paragraph, fragment: FlowFragment, accent: Color, onNote: (String) -> Unit,
+): AnnotatedString = buildAnnotatedString {
+    append((PARAGRAPH_INDENT + paragraph.text).substring(fragment.from, fragment.to))
+    for (note in paragraph.notes) {
+        val origin = fragment.from - PARAGRAPH_INDENT.length
+        val start = maxOf(0, note.start - origin)
+        val end = minOf(length, note.end - origin)
+        if (start >= end) continue
+        // Native links own only their glyphs. Ordinary text still uses the page tap/drag gestures.
+        addLink(LinkAnnotation.Clickable(
+            tag = "note-" + note.start,
+            styles = TextLinkStyles(style = SpanStyle(color = accent, textDecoration = TextDecoration.Underline)),
+            linkInteractionListener = { onNote(note.body) },
+        ), start, end)
+    }
+}
+
+@Composable
+private fun NoteDialog(note: String, paper: Paper, fontSize: Int, dismiss: () -> Unit) {
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
+            androidx.compose.material3.Surface(
+                modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(24.dp)
+                    .widthIn(max = 480.dp).fillMaxWidth().heightIn(max = 520.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = paper.bg, contentColor = paper.text,
+            ) {
+                Column(Modifier.padding(horizontal = 22.dp, vertical = 14.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("注释", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = paper.muted)
+                        androidx.compose.material3.TextButton(onClick = dismiss) { Text("关闭", color = paper.accent) }
+                    }
+                    Text(note, Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+                        fontSize = fontSize.sp, lineHeight = (fontSize * 1.6f).sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ChapterBody(
     vm: ReaderViewModel,
     state: ReaderState,
@@ -1149,7 +1332,7 @@ private fun ChapterBody(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val navigationBottom = WindowInsets.navigationBarsIgnoringVisibility.getBottom(density)
         val metrics = readerPageMetrics(maxWidth.value, maxHeight.value, state.fontSize, density.fontScale,
-            state.twoPage, with(density) { navigationBottom.toDp().value },LocalCompactReaderFooter.current)
+            state.twoPage, with(density) { navigationBottom.toDp().value }, LocalCompactReaderFooter.current, state.margins)
         val twoPage = metrics.twoPage
         val pagePadH = with(density) { metrics.sidePaddingDp.dp.toPx() }
         val centerGap = with(density) { metrics.gutterDp.dp.toPx() }
@@ -1163,16 +1346,7 @@ private fun ChapterBody(
         // Animate only the real paper area. Side margins remain stationary on a large single page.
         val stageW = contentW
 
-        val paraStyle = MaterialTheme.typography.bodyLarge.copy(
-            fontFamily = readingFamily,
-            fontSize = state.fontSize.sp,
-            lineHeight = (state.fontSize * state.lineHeight).sp,
-            letterSpacing = 0.012.em,
-            textAlign = TextAlign.Justify,
-            lineBreak = LineBreak.Paragraph,
-            platformStyle = PlatformTextStyle(includeFontPadding = false),
-            lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
-        )
+        val paraStyle = readerParagraphStyle(state.fontSize, state.lineHeight, readingFamily)
         val vPadDp = (state.fontSize * 0.23f).dp
         val vPadPx = with(density) { vPadDp.toPx().toInt() }
 
@@ -1226,7 +1400,7 @@ private fun ChapterBody(
                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     when (block) {
                         is Block.Paragraph -> {
-                            val text = "　　" + block.text
+                            val text = PARAGRAPH_INDENT + block.text
                             val result = workerMeasurer.measure(AnnotatedString(text), style = paraStyle,
                                 constraints = Constraints(maxWidth = colW.coerceAtLeast(1)))
                             for (line in 0 until result.lineCount) {
@@ -1264,6 +1438,8 @@ private fun ChapterBody(
         }
         val safeSpread = spread.coerceIn(0, spreads - 1)
         val inputEnabled = content.chapterUrl == state.chapterUrl && !state.loading
+        var openNote by remember(content, safeSpread, inputEnabled) { mutableStateOf<String?>(null) }
+        openNote?.let { note -> NoteDialog(note, paper, state.fontSize) { openNote = null } }
         // ---------- 平移翻页：新旧整屏并排成一条纸带，同速横向滑过 ----------
         val scope = rememberCoroutineScope()
         val reduced = Motion.reducedMotion()
@@ -1529,8 +1705,13 @@ private fun ChapterBody(
                                                 overlineStyle, titleStyle, metaStyle, metrics.compactHeading)
                                             fragment.source == content.blocks.size -> ChapterFooter(vm, state, paper, content.chapterUrl)
                                             fragment.text -> {
-                                                val sourceText = "　　" + (content.blocks[fragment.source] as Block.Paragraph).text
-                                                Text(sourceText.substring(fragment.from, fragment.to), style = paraStyle, color = paper.text,
+                                                val paragraph = content.blocks[fragment.source] as Block.Paragraph
+                                                val text = remember(paragraph, fragment, paper.accent, inputEnabled, safeSpread) {
+                                                    fragmentText(paragraph, fragment, paper.accent) { note ->
+                                                        if (inputEnabled && s == safeSpread && turnFrom == null) openNote = note
+                                                    }
+                                                }
+                                                Text(text, style = paraStyle, color = paper.text,
                                                     modifier = Modifier.fillMaxWidth().padding(
                                                         top = with(density) { fragment.top.toDp() },
                                                         bottom = with(density) { fragment.bottom.toDp() }))

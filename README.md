@@ -4,7 +4,7 @@
 
 ![轻阅水彩阅读室](app/src/main/res/drawable-nodpi/watercolor_reading_room.png)
 
-[下载开源预览版](https://github.com/will040124-ctrl/LightReader/releases/tag/v1.0.0-preview.1) · [观看／下载宣传视频](https://github.com/will040124-ctrl/LightReader/releases/download/v1.0.0-preview.1/lightreader-promo-1080p60.mp4)
+[下载轻阅 1.1.0 预览版](https://github.com/will040124-ctrl/LightReader/releases/tag/v1.1.0-preview.1) · [观看／下载宣传视频](https://github.com/will040124-ctrl/LightReader/releases/download/v1.0.0-preview.1/lightreader-promo-1080p60.mp4)
 
 预览 APK 使用测试签名；正式分发请使用自己的签名。完整漫画源导入步骤见 [漫画源与 Venera 说明](docs/COMIC_SOURCES.md)。
 
@@ -12,7 +12,8 @@
 
 - **小说**：书架、书籍详情、章节导航、书签、进度定位、连续阅读与位置记忆；支持拖动翻页、平移／覆盖效果和工具栏显隐。
 - **本地资料**：导入 EPUB 2/3、TXT、HTML、Markdown、PDF、CBZ 和图片 ZIP；PDF 支持适页与适宽，漫画支持翻页与连续下滑。
-- **阅读设置**：字号、行距、字体、纸色、夜读和沉浸模式；适配手机及平板宽屏布局。
+- **EPUB 注释**　点正文中带下划线的注释标记即可阅读，长注释可在浮窗内滚动。点浮窗外或「关闭」即可回到原处。旧版导入的书请重新选择同一份 EPUB 文件，无需删书。
+- **阅读设置**　点正文中间 → 设置，拖动字号、行距、正文边距滑块时，上方示例会实时更新。点示例里的 ① 可试读注释，点「整页预览」可查看当前书页，轻点页面即可返回设置。松手时保存调整，正文边距可一键恢复默认。左右和上方滑到最左端会按窗口大小自动调整。另可设置字体、纸色、夜读和沉浸模式。
 - **内容管理**：发现、搜索、榜单和标签；本地下载、阅读记录备份与恢复。
 - **漫画源**：导入 JavaScript 源脚本或仓库索引，安装前核对访问域名；对 Venera 风格的基础接口提供兼容实现。
 

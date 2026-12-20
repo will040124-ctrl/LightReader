@@ -2,6 +2,35 @@ package com.will.lightreader.ui.reader
 import org.junit.Assert.*
 import org.junit.Test
 class ReaderPageMetricsTest {
+    @Test fun previewKeepsSelectedSpacingWhenItFits() {
+        assertEquals(1f, previewMarginScale(196f, 30f, 32f, 12f), .001f)
+        assertEquals(1f, previewMarginScale(96f, 60f, 0f, 0f), .001f)
+    }
+
+    @Test fun previewScalesBothMarginsTogetherBeforeClippingTheFirstLine() {
+        assertEquals(.5f, previewMarginScale(120f, 60f, 64f, 32f), .001f)
+        assertEquals(0f, previewMarginScale(80f, 85f, 64f, 64f), .001f)
+    }
+
+    @Test fun customMarginsReplaceAutoAndClearFooter() {
+        for (two in listOf(false, true)) {
+            val m = readerPageMetrics(900f, 700f, 18, 1f, two, 20f, margins = ReaderMargins(36, 44, 28))
+            assertEquals(two, m.twoPage)
+            assertEquals(36f, m.sidePaddingDp, .01f)
+            assertEquals(44f, m.topPaddingDp, .01f)
+            assertEquals(readerFooterClearanceDp(1f, 20f) + 28f, m.bottomPaddingDp, .01f)
+        }
+        val auto = readerPageMetrics(390f, 750f, 18, 1f, false)
+        assertEquals(24f, auto.sidePaddingDp, .01f)
+        assertEquals(32f, auto.topPaddingDp, .01f)
+    }
+
+    @Test fun compactViewportLimitsExcessWhitespace() {
+        val m = readerPageMetrics(240f, 260f, 32, 1.5f, false, margins = ReaderMargins(64, 64, 64))
+        assertTrue(m.sidePaddingDp <= 48f)
+        assertTrue(260f - m.topPaddingDp - m.bottomPaddingDp >= 115f)
+    }
+
     @Test fun `single page uses the current window and never overflows compact devices`() {
         for (width in listOf(240f,320f,360f,411f,600f,875f,1400f)) {
             val m=readerPageMetrics(width,700f,18,1f,false)

@@ -82,7 +82,10 @@ class LocalImporter(
                         if (refs.any { it.startsWith("file:") && !runCatching { File(java.net.URI(it)).isFile }.getOrDefault(false) }) { complete = false; break }
                     }
                     // A restored catalogue is a placeholder until the original file is reimported.
-                    if (complete) return@withContext ImportResult(bookKey, existing.title, chapters.size, true)
+                    // Legacy imports contain plain text only. Reprocess the same file once under its
+                    // existing book/chapter keys so bookmarks and reading positions stay attached.
+                    val upgradeNotes = format == LocalFormat.EPUB && !LocalMetaStore.read(dir).epubNotesParsed
+                    if (complete && !upgradeNotes) return@withContext ImportResult(bookKey, existing.title, chapters.size, true)
                 }
 
                 if (!dir.exists()) ownedDir = dir
@@ -127,9 +130,10 @@ class LocalImporter(
                     if (i % 20 == 0) onProgress("写入正文 ${i + 1}/${book.chapters.size}")
                     ChapterContent(url, c.title, c.blocks, c.fixedPage)
                 }
-                LocalMetaStore.write(dir, LocalMeta(intro = book.intro, language = book.language, format = format.label))
                 repo.saveImportedBook(brief, refs, contents)
                 committed = true
+                LocalMetaStore.write(dir, LocalMeta(intro = book.intro, language = book.language,
+                    format = format.label, epubNotesParsed = format == LocalFormat.EPUB))
                 ImportResult(bookKey, book.title, book.chapters.size)
             } finally {
                 temp.delete()

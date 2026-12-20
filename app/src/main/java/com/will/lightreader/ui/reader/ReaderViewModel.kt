@@ -42,6 +42,7 @@ data class ReaderState(
     val atLast: Boolean = false,
     val progressPercent: Int = 0,   // 全书进度百分比（章节索引/总数）
     val fontSize: Int = 18,
+    val margins: ReaderMargins = ReaderMargins(),
     val lineHeight: Float = 1.7f,
     val serif: Boolean = true,
     val paper: String = "follow",
@@ -105,7 +106,7 @@ class ReaderViewModel(
             hideStatusBar=prefs.hideStatusBar,
             comicRtl=prefs.comicRtl,
             chapterUrl = chapterUrl, bookKey = bookKey, sourceId = sourceId,
-            fontSize = prefs.fontSize, lineHeight = prefs.lineHeight, paper = prefs.paper,
+            fontSize = prefs.fontSize, lineHeight = prefs.lineHeight, margins = prefs.margins, paper = prefs.paper,
             serif = prefs.serif,
             bgUri = prefs.bgUri, twoPage = prefs.twoPage,
             turnStyle = prefs.turnStyle,
@@ -394,7 +395,7 @@ class ReaderViewModel(
     fun refreshPreferences() {
         val current = _state.value
         val anchor = liveComicAnchor?.takeIf { it.first == current.chapterUrl }
-        _state.value = current.copy(fontSize = prefs.fontSize, lineHeight = prefs.lineHeight,
+        _state.value = current.copy(fontSize = prefs.fontSize, lineHeight = prefs.lineHeight, margins = prefs.margins,
             serif = prefs.serif, paper = prefs.paper, bgUri = prefs.bgUri,
             twoPage = prefs.twoPage, turnStyle = prefs.turnStyle,
             comicRtl = prefs.comicRtl, immersive = prefs.immersive, hideStatusBar = prefs.hideStatusBar,
@@ -407,6 +408,11 @@ class ReaderViewModel(
         val v = (_state.value.fontSize + delta).coerceIn(13, 32)
         prefs.fontSize = v
         _state.value = _state.value.copy(fontSize = v)
+    }
+
+    fun setMargins(value: ReaderMargins) {
+        prefs.margins = value
+        _state.value = _state.value.copy(margins = value)
     }
 
     fun setLineHeight(v: Float) {

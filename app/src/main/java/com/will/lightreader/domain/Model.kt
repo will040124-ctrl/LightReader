@@ -50,6 +50,10 @@ data class ChapterRef(
     val chapterId: String = "",
 )
 
+/** UTF-16 offsets in normalized paragraph text, end exclusive. */
+@Serializable
+data class NoteSpan(val start: Int, val end: Int, val body: String)
+
 /** 注音注记：base 为汉字原文，ruby 为假名注音。M1 解析层暂不拆分，整段文本进 Paragraph.text。 */
 @Serializable
 data class RubySpan(val base: String, val ruby: String)
@@ -58,7 +62,11 @@ data class RubySpan(val base: String, val ruby: String)
 sealed interface Block {
     @Serializable
     @SerialName("paragraph")
-    data class Paragraph(val text: String, val ruby: List<RubySpan> = emptyList()) : Block
+    data class Paragraph(
+        val text: String,
+        val ruby: List<RubySpan> = emptyList(),
+        val notes: List<NoteSpan> = emptyList(),
+    ) : Block
 
     @Serializable
     @SerialName("image")

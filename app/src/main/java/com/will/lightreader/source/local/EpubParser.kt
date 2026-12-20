@@ -78,6 +78,10 @@ class EpubParser(private val file: File, private val outDir: File) {
 
             val chapters = mutableListOf<ImportedChapter>()
             val imageCache = mutableMapOf<String, File?>()
+            val documents = manifest.filter { it.mediaType.contains("html") }.mapTo(hashSetOf()) { it.href }
+            // Keep only the last external notes page, never the whole decompressed book.
+            var externalPath: String? = null
+            var externalBody: Element? = null
             for (item in spine) {
                 if (navItem != null && item.href == navItem.href) continue
                 val bytes = z.read(item.href) ?: continue
@@ -94,9 +98,23 @@ class EpubParser(private val file: File, private val outDir: File) {
                     }
                 }
 
+                val notes = EpubNotes(body) { href ->
+                    val path = resolve(item.href.substringBeforeLast('/', ""), href)
+                    when {
+                        path == item.href -> body
+                        path !in documents -> null
+                        else -> {
+                            if (path != externalPath) {
+                                externalPath = path
+                                externalBody = z.read(path)?.let { Jsoup.parse(TextDecode.decode(it)).body() }
+                            }
+                            externalBody
+                        }
+                    }
+                }
                 val entries = toc.filter { it.path == item.href }
                 val split = if (entries.size > 1 && entries.all { !it.fragment.isNullOrBlank() }) {
-                    splitByAnchors(body, entries, resolveImg)
+                    splitByAnchors(body, entries, resolveImg, notes)
                 } else null
 
                 if (split != null) {
@@ -107,7 +125,7 @@ class EpubParser(private val file: File, private val outDir: File) {
                     continue
                 }
 
-                val blocks = HtmlBlocks.toBlocks(body, resolveImg)
+                val blocks = HtmlBlocks.toBlocks(body, resolveImg, notes)
                 if (!hasContent(blocks)) continue
                 val entry = entries.firstOrNull()
                 val title = entry?.title?.takeIf { it.isNotBlank() }
@@ -136,6 +154,7 @@ class EpubParser(private val file: File, private val outDir: File) {
         body: Element,
         entries: List<TocEntry>,
         resolveImg: (String) -> File?,
+        notes: EpubNotes,
     ): List<Pair<TocEntry, List<Block>>>? {
         // Boundaries belong to DOM nodes, not body children: many books wrap every
         // chapter in a single div, or place anchors inside paragraphs.
@@ -163,7 +182,7 @@ class EpubParser(private val file: File, private val outDir: File) {
             val end = positioned.getOrNull(i + 1)?.first ?: order.size
             val from = if (i == 0) 0 else start
             val section = slice(body, from, end) as? Element ?: return null
-            val blocks = HtmlBlocks.toBlocks(section, resolveImg)
+            val blocks = HtmlBlocks.toBlocks(section, resolveImg, notes)
             entry to dropDuplicateTitle(blocks, entry.title)
         }
     }
@@ -171,7 +190,7 @@ class EpubParser(private val file: File, private val outDir: File) {
     /** 锚点处常有一个和目录同名的标题段落，去掉免得章名重复出现。 */
     private fun dropDuplicateTitle(blocks: List<Block>, title: String): List<Block> {
         val first = blocks.firstOrNull() as? Block.Paragraph ?: return blocks
-        return if (first.text.replace(" ", "") == title.replace(" ", "")) blocks.drop(1) else blocks
+        return if (first.notes.isEmpty() && first.text.replace(" ", "") == title.replace(" ", "")) blocks.drop(1) else blocks
     }
 
     // ---------- 容器 / OPF ----------
@@ -322,7 +341,7 @@ class EpubParser(private val file: File, private val outDir: File) {
 
     /** zip 内相对路径解析（处理 ./ ../ 与 URL 转义）。 */
     private fun resolve(baseDir: String, href: String): String {
-        val decoded = runCatching { URLDecoder.decode(href, "UTF-8") }.getOrDefault(href)
+        val decoded = runCatching { URLDecoder.decode(href.replace("+", "%2B"), "UTF-8") }.getOrDefault(href)
         val joined = if (decoded.startsWith("/")) decoded.substring(1)
         else if (baseDir.isBlank()) decoded else "$baseDir/$decoded"
         val parts = ArrayDeque<String>()

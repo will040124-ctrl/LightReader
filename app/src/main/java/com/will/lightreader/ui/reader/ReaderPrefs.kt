@@ -77,6 +77,17 @@ class ReaderPrefs(context: Context) {
         }
     }
 
+    var margins: ReaderMargins
+        get() = ReaderMargins(
+            sp.getInt("margin_side", 0).coerceIn(0, 64),
+            sp.getInt("margin_top", 0).coerceIn(0, 64),
+            sp.getInt("margin_bottom", ReaderMargins().bottom).coerceIn(0, 64),
+        )
+        set(value) {
+            sp.edit().putInt("margin_side", value.side).putInt("margin_top", value.top)
+                .putInt("margin_bottom", value.bottom).apply()
+        }
+
     var fontSize: Int
         get() = sp.getInt("fontSize", 18)
         set(v) = sp.edit().putInt("fontSize", v.coerceIn(13, 32)).apply()
